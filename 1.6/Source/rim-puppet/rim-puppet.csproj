@@ -45,6 +45,7 @@
   </ItemGroup>
     <ItemGroup>
     <PackageReference Include="Lib.Harmony" Version="2.*" ExcludeAssets="runtime"/>
+    <PackageReference Include="Newtonsoft.Json" Version="13.*"/>
   </ItemGroup>
   
   <ItemGroup Condition="'@(Reference->WithMetadataValue('Identity', 'Assembly-CSharp')->Metadata('HintPath')->Exists())' == ''">

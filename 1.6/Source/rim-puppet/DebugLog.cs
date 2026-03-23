@@ -1,7 +1,7 @@
 ﻿using System.Diagnostics;
 using System;
 
-namespace rim-puppet;
+namespace rim_puppet;
 
 static class ModLog
 {

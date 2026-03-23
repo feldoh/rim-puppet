@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run tools/puppet.py*)",
+      "Bash(tools/puppet.bat*)",
+      "Bash(dotnet build*)",
+      "Bash(release.bat*)",
+      "Bash(curl -s http://localhost:19876/*)",
+      "Bash(curl -s -X POST http://localhost:19876/*)",
+      "Bash(curl -s --connect-timeout*http://localhost:19876/*)",
+      "Bash(powershell -Command \"Stop-Process -Name RimWorldWin64*)",
+      "Bash(powershell -Command \"Get-Process RimWorldWin64*)",
+      "Bash(ls *)",
+      "Bash(find *)"
+    ]
+  }
+}

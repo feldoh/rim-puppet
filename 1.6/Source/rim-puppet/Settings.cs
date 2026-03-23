@@ -1,7 +1,7 @@
 ﻿using UnityEngine;
 using Verse;
 
-namespace rim-puppet;
+namespace rim_puppet;
 
 public class Settings : ModSettings
 {
