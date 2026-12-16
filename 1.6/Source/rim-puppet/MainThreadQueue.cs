@@ -53,5 +53,11 @@ public class PuppetUpdater : MonoBehaviour
     {
         MainThreadQueue.Drain();
         UISnapshot.Flip();
+        UserSignal.PollInput();
+    }
+
+    void OnGUI()
+    {
+        UserSignal.DrawOverlay();
     }
 }

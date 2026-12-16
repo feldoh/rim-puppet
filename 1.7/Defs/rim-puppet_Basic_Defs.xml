@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+    <!-- Rememer to prefix all of your defs! put rim-puppet_ at the start of all your def names and use MayRequire where needed -->
+    
+    <!-- <ThingDef ParentName="BuildingBase">
+        <defName>rim-puppet_ExampleBuilding</defName>
+        <label>rim-puppet building</label>
+        <description>An example cookie cutter building from rim-puppet.</description>
+        <costList>
+            <Steel>200</Steel>
+            <AnimusStone MayRequire="Ludeon.RimWorld.Royalty">1</AnimusStone>
+        </costList>
+        ...
+    </ThingDef> -->
+</Defs>

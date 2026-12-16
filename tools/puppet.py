@@ -236,6 +236,18 @@ def cmd_click_label(args):
         sys.exit(1)
 
 
+def cmd_request_signal(args):
+    timeout_ms = int(args.timeout * 1000)
+    result = _post("/action", {
+        "type": "await_signal",
+        "prompt": args.prompt,
+        "timeout": timeout_ms
+    }, timeout=args.timeout + 5)
+    print(json.dumps(result, indent=2))
+    if not result.get("ok", False):
+        sys.exit(1)
+
+
 def cmd_find_button(args):
     snap = _get("/snapshot")
     matches = [b for b in snap.get("buttons", []) if args.text in b.get("label", "")]
@@ -739,6 +751,10 @@ def main():
     p_sel.add_argument("--def", dest="def_name")
     p_sel.add_argument("--thing-id", dest="thing_id")
 
+    p_sig = sub.add_parser("request-signal", help="Ask user to point at something (Ctrl+Shift+P)")
+    p_sig.add_argument("prompt", nargs="?", default="Signal when ready", help="Message shown in-game")
+    p_sig.add_argument("--timeout", type=float, default=30)
+
     # -- Desktop commands --
     sub.add_parser("launch",  help="Start RimWorld")
 
@@ -819,6 +835,7 @@ def main():
         "god-mode":      cmd_god_mode,
         "spawn-thing":   cmd_spawn_thing,
         "select-thing":  cmd_select_thing,
+        "request-signal": cmd_request_signal,
         # desktop
         "launch":        cmd_launch,
         "screenshot":    cmd_screenshot,

@@ -11,7 +11,38 @@
       "Bash(powershell -Command \"Stop-Process -Name RimWorldWin64*)",
       "Bash(powershell -Command \"Get-Process RimWorldWin64*)",
       "Bash(ls *)",
-      "Bash(find *)"
+      "Bash(find *)",
+      "Bash(timeout 5 uv run mcp_server.py)",
+      "Bash(echo \"EXIT: $?\")",
+      "WebSearch",
+      "Bash(claude mcp:*)",
+      "Bash(where claude:*)",
+      "Read(//e/Epic/RimWorld/Mods/rim-puppet/Local/Programs/claude-code/**)",
+      "Read(//e/Epic/RimWorld/Mods/rim-puppet/Local/Microsoft/WinGet/Packages/*/**)",
+      "Bash(cmd.exe /c \"where claude\")",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "Bash(curl -sL \"https://api.github.com/repos/pardeike/GABS/releases/latest\")",
+      "Bash(mkdir -p \"C:/Users/dexte/.local/bin\")",
+      "Bash(curl -sL \"https://github.com/pardeike/GABS/releases/download/v1.0.0/gabs-v1.0.0-windows-amd64.zip\" -o /tmp/gabs.zip)",
+      "Bash(unzip -o /tmp/gabs.zip -d /tmp/gabs_extract)",
+      "Bash(cp /tmp/gabs_extract/gabs-v1.0.0-windows-amd64/gabs.exe \"C:/Users/dexte/.local/bin/gabs.exe\")",
+      "Bash(\"C:/Users/dexte/.local/bin/gabs.exe\" version:*)",
+      "Bash(\"C:/Users/dexte/.local/bin/gabs.exe\" games:*)",
+      "Bash(1:*)",
+      "Read(//e/Epic/RimWorld/Mods/rim-puppet/$APPDATA/Claude/**)",
+      "Bash(curl:*)",
+      "Bash(npx --version)",
+      "Bash(npx mcp-remote:*)",
+      "Bash(python -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(json.dumps\\(d.get\\(''''mcpServers'''', {}\\), indent=2\\)\\)\")",
+      "Bash(python:*)",
+      "mcp__rimworld-source__search_source",
+      "mcp__rimworld-source__read_file"
     ]
-  }
+  },
+  "enabledMcpjsonServers": [
+    "rim-puppet",
+    "rimsage",
+    "gabs"
+  ]
 }
