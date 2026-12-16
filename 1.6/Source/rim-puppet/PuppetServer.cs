@@ -264,6 +264,31 @@ public static class PuppetServer
             case "key_press":
                 return ActionKeyPress(args);
 
+            case "await_signal":
+                return ActionAwaitSignal(args);
+
+            case "ideo_report":
+                return ActionIdeoReport(args);
+
+            case "save_game":
+                return ActionSaveGame(args);
+
+            case "load_game":
+                return ActionLoadGame(args);
+
+            case "incident":
+                return ActionIncident(args);
+
+            case "generate_pawn":
+                return ActionGeneratePawn(args);
+
+            case "inspect":
+                return ActionInspect(args);
+
+            case "cancel_signal":
+                UserSignal.Cancel();
+                return new { ok = true };
+
             default:
                 return new { ok = false, error = $"unknown action type: {actionType}" };
         }
@@ -416,6 +441,49 @@ public static class PuppetServer
         return result;
     }
 
+    static object ActionAwaitSignal(JObject args)
+    {
+        string prompt = args.Value<string>("prompt") ?? "Signal when ready (Ctrl+Shift+P)";
+        int timeoutMs = args.Value<int?>("timeout") ?? 30000;
+
+        // StartWaiting must be called on main thread so the overlay draws
+        bool started = MainThreadQueue.EnqueueAndWait(() =>
+        {
+            UserSignal.StartWaiting(prompt);
+        });
+        if (!started)
+            return new { ok = false, error = "timeout starting signal wait" };
+
+        // Block this HTTP thread until signal arrives (or timeout)
+        var signal = UserSignal.WaitForSignal(timeoutMs);
+        if (signal == null)
+            return new { ok = false, error = "timeout waiting for user signal" };
+
+        return new
+        {
+            ok = true,
+            mouse_screen = new { x = signal.mouseScreenX, y = signal.mouseScreenY },
+            mouse_cell = new { x = signal.cellX, z = signal.cellZ },
+            thing_under_cursor = signal.thingUnderCursor != null ? new
+            {
+                thing_id = signal.thingUnderCursor.thingId,
+                def = signal.thingUnderCursor.defName,
+                label = signal.thingUnderCursor.label,
+                x = signal.thingUnderCursor.x,
+                z = signal.thingUnderCursor.z,
+            } : null,
+            selected_things = signal.selectedThings.Select(t => new
+            {
+                thing_id = t.thingId,
+                def = t.defName,
+                label = t.label,
+                x = t.x,
+                z = t.z,
+            }).ToList<object>(),
+            windows = signal.windows,
+        };
+    }
+
     static object ActionGodMode(JObject args)
     {
         bool? enable = args.Value<bool?>("enable");
@@ -477,6 +545,395 @@ public static class PuppetServer
         if (!completed)
             return new { ok = false, error = "timeout waiting for main thread" };
         return result;
+    }
+
+    /// <summary>
+    /// Dump ideology state: every Ideo in the game, every faction's primary/minor ideos,
+    /// and the kind/faction/ideo of humanlike pawns on the current map. Ideology-DLC aware.
+    /// </summary>
+    static object ActionIdeoReport(JObject args)
+    {
+        object result = null;
+        bool completed = MainThreadQueue.EnqueueAndWait(() =>
+        {
+            if (Verse.Current.Game == null)
+            {
+                result = new { ok = false, error = "no game in progress" };
+                return;
+            }
+
+            var ideos = Find.IdeoManager.IdeosListForReading.Select(i => new
+            {
+                id = i.id,
+                name = i.name,
+                memes = i.memes.Select(m => m.defName).ToList(),
+            }).ToList<object>();
+
+            var factions = Find.FactionManager.AllFactionsListForReading.Select(f => new
+            {
+                name = f.Name,
+                def = f.def.defName,
+                load_id = f.loadID,
+                is_player = f.IsPlayer,
+                primary_ideo_id = f.ideos?.PrimaryIdeo?.id,
+                primary_ideo_name = f.ideos?.PrimaryIdeo?.name,
+                minor_ideo_ids = f.ideos?.IdeosMinorListForReading.Select(i => i.id).ToList(),
+                leader_kind = f.leader?.kindDef?.defName,
+                leader_ideo_id = f.leader?.Ideo?.id,
+            }).ToList<object>();
+
+            var pawns = new List<object>();
+            var map = Find.CurrentMap;
+            if (map != null)
+            {
+                foreach (var p in map.mapPawns.AllPawnsSpawned)
+                {
+                    if (p.RaceProps?.Humanlike != true) continue;
+                    pawns.Add(new
+                    {
+                        name = p.LabelShort,
+                        kind = p.kindDef?.defName,
+                        faction = p.Faction?.Name,
+                        faction_load_id = p.Faction?.loadID,
+                        ideo_id = p.Ideo?.id,
+                        ideo_name = p.Ideo?.name,
+                        // >0 means the pawn was switched after generation rather than generated
+                        // on its ideo (e.g. via a post-gen SetIdeo) — useful for verifying that
+                        // forced-ideology mods use the FixedIdeo generation path.
+                        previous_ideo_count = p.ideo?.PreviousIdeos?.Count,
+                    });
+                }
+            }
+
+            result = new { ok = true, ideos, factions, map_pawns = pawns };
+        });
+
+        if (!completed)
+            return new { ok = false, error = "timeout waiting for main thread" };
+        return result;
+    }
+
+    /// <summary>Save the current game. Args: name (save file name, no extension).</summary>
+    static object ActionSaveGame(JObject args)
+    {
+        string name = args.Value<string>("name");
+        if (string.IsNullOrEmpty(name))
+            return new { ok = false, error = "save_game requires 'name'" };
+
+        object result = null;
+        bool completed = MainThreadQueue.EnqueueAndWait(() =>
+        {
+            if (Verse.Current.Game == null)
+            {
+                result = new { ok = false, error = "no game in progress" };
+                return;
+            }
+            GameDataSaveLoader.SaveGame(name);
+            result = new { ok = true, saved = name };
+        });
+
+        if (!completed)
+            return new { ok = false, error = "timeout waiting for main thread" };
+        return result;
+    }
+
+    /// <summary>Load a saved game by name (works from main menu or in game). Args: name.</summary>
+    static object ActionLoadGame(JObject args)
+    {
+        string name = args.Value<string>("name");
+        if (string.IsNullOrEmpty(name))
+            return new { ok = false, error = "load_game requires 'name'" };
+
+        object result = null;
+        bool completed = MainThreadQueue.EnqueueAndWait(() =>
+        {
+            string path = GenFilePaths.FilePathForSavedGame(name);
+            if (!File.Exists(path))
+            {
+                result = new { ok = false, error = $"no save named '{name}'" };
+                return;
+            }
+            GameDataSaveLoader.LoadGame(name);
+            result = new { ok = true, loading = name };
+        });
+
+        if (!completed)
+            return new { ok = false, error = "timeout waiting for main thread" };
+        return result;
+    }
+
+    /// <summary>
+    /// Fire an incident (e.g. RaidEnemy) on the current map.
+    /// Args: incident (defName, default RaidEnemy), faction (defName, optional), points (optional).
+    /// </summary>
+    static object ActionIncident(JObject args)
+    {
+        string incidentName = args.Value<string>("incident") ?? "RaidEnemy";
+        string factionDefName = args.Value<string>("faction");
+        float? points = args.Value<float?>("points");
+
+        object result = null;
+        bool completed = MainThreadQueue.EnqueueAndWait(() =>
+        {
+            var incidentDef = DefDatabase<IncidentDef>.GetNamedSilentFail(incidentName);
+            if (incidentDef == null)
+            {
+                result = new { ok = false, error = $"IncidentDef '{incidentName}' not found" };
+                return;
+            }
+            var map = Find.CurrentMap;
+            if (map == null)
+            {
+                result = new { ok = false, error = "no current map" };
+                return;
+            }
+
+            var parms = StorytellerUtility.DefaultParmsNow(incidentDef.category, map);
+            if (points.HasValue)
+                parms.points = points.Value;
+
+            if (!string.IsNullOrEmpty(factionDefName))
+            {
+                var faction = Find.FactionManager.AllFactionsListForReading
+                    .FirstOrDefault(f => f.def.defName == factionDefName);
+                if (faction == null)
+                {
+                    result = new { ok = false, error = $"no faction with def '{factionDefName}' in this game" };
+                    return;
+                }
+                parms.faction = faction;
+            }
+
+            bool fired = incidentDef.Worker.TryExecute(parms);
+            result = new { ok = fired, incident = incidentName, faction = parms.faction?.Name, points = parms.points, error = fired ? null : "IncidentWorker.TryExecute returned false" };
+        });
+
+        if (!completed)
+            return new { ok = false, error = "timeout waiting for main thread" };
+        return result;
+    }
+
+    /// <summary>
+    /// Generate and spawn a single pawn with an explicit PawnGenerationRequest — a deterministic
+    /// harness for testing generation-affecting mods. Args: kind (PawnKindDef defName, required),
+    /// faction (FactionDef defName, optional), fixed_ideo_id (Ideo.id to pass as the request's
+    /// FixedIdeo, optional — simulates callers like trader group workers that pin an ideology).
+    /// Returns the resulting pawn's kind/faction/ideo and previous-ideo count.
+    /// </summary>
+    static object ActionGeneratePawn(JObject args)
+    {
+        string kindName = args.Value<string>("kind");
+        string factionDefName = args.Value<string>("faction");
+        int? fixedIdeoId = args.Value<int?>("fixed_ideo_id");
+        if (string.IsNullOrEmpty(kindName))
+            return new { ok = false, error = "generate_pawn requires 'kind'" };
+
+        object result = null;
+        bool completed = MainThreadQueue.EnqueueAndWait(() =>
+        {
+            var map = Find.CurrentMap;
+            if (map == null)
+            {
+                result = new { ok = false, error = "no current map" };
+                return;
+            }
+            Faction faction = null;
+            if (!string.IsNullOrEmpty(factionDefName))
+            {
+                faction = Find.FactionManager.AllFactionsListForReading.FirstOrDefault(f => f.def.defName == factionDefName);
+                if (faction == null)
+                {
+                    result = new { ok = false, error = $"no faction with def '{factionDefName}'" };
+                    return;
+                }
+            }
+
+            // Resolve the kind the way real generation does: prefer the object referenced by the
+            // faction's own group makers. Mods (e.g. Total Control) may substitute cloned
+            // PawnKindDefs there that share a defName with the DefDatabase original but carry
+            // different data — a DefDatabase lookup would silently miss them.
+            PawnKindDef kind = null;
+            bool viaFactionGroups = false;
+            if (faction?.def != null)
+            {
+                IEnumerable<PawnKindDef> factionKinds = (faction.def.pawnGroupMakers ?? new List<PawnGroupMaker>())
+                    .SelectMany(g =>
+                        (g.options ?? new List<PawnGenOption>())
+                            .Concat(g.traders ?? new List<PawnGenOption>())
+                            .Concat(g.carriers ?? new List<PawnGenOption>())
+                            .Concat(g.guards ?? new List<PawnGenOption>())
+                    )
+                    .Select(o => o.kind)
+                    .Concat(faction.def.fixedLeaderKinds ?? new List<PawnKindDef>());
+                if (faction.def.basicMemberKind != null)
+                    factionKinds = factionKinds.Append(faction.def.basicMemberKind);
+                kind = factionKinds.FirstOrDefault(k => k != null && k.defName == kindName);
+                viaFactionGroups = kind != null;
+            }
+            kind ??= DefDatabase<PawnKindDef>.GetNamedSilentFail(kindName);
+            if (kind == null)
+            {
+                result = new { ok = false, error = $"PawnKindDef '{kindName}' not found" };
+                return;
+            }
+            Ideo fixedIdeo = null;
+            if (fixedIdeoId.HasValue)
+            {
+                fixedIdeo = Find.IdeoManager.IdeosListForReading.FirstOrDefault(i => i.id == fixedIdeoId.Value);
+                if (fixedIdeo == null)
+                {
+                    result = new { ok = false, error = $"no ideo with id {fixedIdeoId.Value}" };
+                    return;
+                }
+            }
+
+            var request = new PawnGenerationRequest(kind, faction, PawnGenerationContext.NonPlayer, map.Tile,
+                forceGenerateNewPawn: true, fixedIdeo: fixedIdeo);
+            Pawn pawn = PawnGenerator.GeneratePawn(request);
+            IntVec3 cell = CellFinder.StandableCellNear(map.Center, map, 20);
+            GenSpawn.Spawn(pawn, cell, map);
+
+            result = new
+            {
+                ok = true,
+                name = pawn.LabelShort,
+                kind = pawn.kindDef?.defName,
+                kind_via_faction_groups = viaFactionGroups,
+                faction = pawn.Faction?.Name,
+                requested_fixed_ideo_id = fixedIdeoId,
+                ideo_id = pawn.Ideo?.id,
+                ideo_name = pawn.Ideo?.name,
+                previous_ideo_count = pawn.ideo?.PreviousIdeos?.Count,
+            };
+        });
+
+        if (!completed)
+            return new { ok = false, error = "timeout waiting for main thread" };
+        return result;
+    }
+
+    /// <summary>
+    /// Reflectively read a static member path: "Some.Namespace.Type.StaticMember.field.prop".
+    /// Walks fields/properties (public or not) and renders the leaf value: dictionaries and
+    /// enumerables are expanded one level (up to 100 entries), everything else is ToString'd.
+    /// Read-only; intended for mod diagnostics without a rebuild.
+    /// </summary>
+    static object ActionInspect(JObject args)
+    {
+        string path = args.Value<string>("path");
+        if (string.IsNullOrEmpty(path))
+            return new { ok = false, error = "inspect requires 'path'" };
+
+        object result = null;
+        bool completed = MainThreadQueue.EnqueueAndWait(() =>
+        {
+            try
+            {
+                string[] parts = path.Split('.');
+                const System.Reflection.BindingFlags flags =
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+
+                // Find the longest prefix that resolves to a type.
+                Type type = null;
+                int consumed = 0;
+                for (int i = parts.Length; i >= 1; i--)
+                {
+                    string candidate = string.Join(".", parts.Take(i));
+                    type = GenTypes.GetTypeInAnyAssembly(candidate);
+                    if (type != null) { consumed = i; break; }
+                }
+                if (type == null)
+                {
+                    result = new { ok = false, error = $"no type found in path '{path}'" };
+                    return;
+                }
+
+                object current = null; // static context
+                Type currentType = type;
+                for (int i = consumed; i < parts.Length; i++)
+                {
+                    // Dictionary key / list index access: dict entries win over member names.
+                    if (current is System.Collections.IDictionary walkDict && walkDict.Contains(parts[i]))
+                    {
+                        current = walkDict[parts[i]];
+                        currentType = current?.GetType() ?? currentType;
+                        continue;
+                    }
+                    if (current is System.Collections.IList walkList && int.TryParse(parts[i], out int idx) && idx >= 0 && idx < walkList.Count)
+                    {
+                        current = walkList[idx];
+                        currentType = current?.GetType() ?? currentType;
+                        continue;
+                    }
+
+                    var field = currentType.GetField(parts[i], flags);
+                    if (field != null)
+                    {
+                        current = field.GetValue(field.IsStatic ? null : current);
+                    }
+                    else
+                    {
+                        var prop = currentType.GetProperty(parts[i], flags);
+                        if (prop == null)
+                        {
+                            result = new { ok = false, error = $"member '{parts[i]}' not found on {currentType.Name}" };
+                            return;
+                        }
+                        current = prop.GetValue(prop.GetMethod?.IsStatic == true ? null : current);
+                    }
+                    if (current == null && i < parts.Length - 1)
+                    {
+                        result = new { ok = false, error = $"'{parts[i]}' is null; cannot continue path" };
+                        return;
+                    }
+                    currentType = current?.GetType() ?? currentType;
+                }
+
+                result = new { ok = true, path, value = RenderValue(current, 0) };
+            }
+            catch (Exception e)
+            {
+                result = new { ok = false, error = e.Message };
+            }
+        });
+
+        if (!completed)
+            return new { ok = false, error = "timeout waiting for main thread" };
+        return result;
+    }
+
+    static object RenderValue(object value, int depth)
+    {
+        if (value == null) return null;
+        if (value is string || value.GetType().IsPrimitive || value is Enum)
+            return value.ToString();
+        if (depth >= 2)
+            return value.ToString();
+
+        if (value is System.Collections.IDictionary dict)
+        {
+            var entries = new Dictionary<string, object>();
+            int n = 0;
+            foreach (System.Collections.DictionaryEntry e in dict)
+            {
+                if (n++ >= 100) { entries["..."] = "truncated"; break; }
+                entries[e.Key?.ToString() ?? "<null>"] = RenderValue(e.Value, depth + 1);
+            }
+            return entries;
+        }
+        if (value is System.Collections.IEnumerable seq)
+        {
+            var items = new List<object>();
+            int n = 0;
+            foreach (object item in seq)
+            {
+                if (n++ >= 100) { items.Add("...truncated"); break; }
+                items.Add(RenderValue(item, depth + 1));
+            }
+            return items;
+        }
+        return value.ToString();
     }
 
     // -----------------------------------------------------------------------
